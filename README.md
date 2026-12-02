@@ -39,7 +39,7 @@ An HTTP server library for threaded Chez Scheme 10.4.1, built on the H2O HTTP se
 
 ## Building
 
-The build needs threaded Chez Scheme 10.4.1 and, from the system: a C compiler, cmake, pkg-config, and the development files of OpenSSL, zlib, brotli and zstd. H2O is a git submodule, so clone with `--recursive`.
+The build needs threaded Chez Scheme 10.4.1 and, from the system: a C compiler, CMake 3.13, pkg-config, and the development files of OpenSSL, zlib, brotli and zstd. H2O is a git submodule, so clone with `--recursive`.
 
 ```sh
 git clone --recursive <this repository>
