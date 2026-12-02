@@ -1,6 +1,6 @@
 # chez-h2o
 
-An HTTP server library for threaded Chez Scheme 10.4.1, built on the H2O HTTP server library. H2O does the protocol work in C (HTTP/1.1, HTTP/2 over TLS, static files, compression) on one event-loop thread; handlers are Scheme procedures that run on worker threads or on the loop thread and return response values, and server-sent event streams can be fed from any thread. The library also reads URL-encoded and multipart forms, cookies and HTTP dates.
+An HTTP server library for threaded Chez Scheme 10.4.1 or later, built on the H2O HTTP server library. H2O does the protocol work in C (HTTP/1.1, HTTP/2 over TLS, static files, compression) on one event-loop thread; handlers are Scheme procedures that run on worker threads or on the loop thread and return response values, and server-sent event streams can be fed from any thread. The library also reads URL-encoded and multipart forms, cookies and HTTP dates.
 
 ```scheme
 (import (chezscheme) (h2o))
@@ -39,7 +39,7 @@ An HTTP server library for threaded Chez Scheme 10.4.1, built on the H2O HTTP se
 
 ## Building
 
-The build needs threaded Chez Scheme 10.4.1 and, from the system: a C compiler, CMake 3.13, pkg-config, and the development files of OpenSSL, zlib, brotli and zstd. H2O is a git submodule, so clone with `--recursive`.
+The build needs threaded Chez Scheme 10.4.1 or later and, from the system: a C compiler, CMake 3.13, pkg-config, and the development files of OpenSSL, zlib, brotli and zstd. H2O is a git submodule, so clone with `--recursive`.
 
 ```sh
 git clone --recursive <this repository>

@@ -1,8 +1,10 @@
 ;;; Warnings fail the build: Chez reports wrong argument counts only as
 ;;; warnings.
 
-(unless (and (equal? (call-with-values scheme-version-number list) '(10 4 1)) (threaded?))
-  (errorf 'build "need threaded Chez Scheme 10.4.1, not ~a (~a)"
+(unless (and (threaded?)
+             (let-values ([(major minor patch) (scheme-version-number)])
+               (or (> major 10) (and (= major 10) (or (> minor 4) (and (= minor 4) (>= patch 1)))))))
+  (errorf 'build "need threaded Chez Scheme 10.4.1 or later, not ~a (~a)"
     (scheme-version) (if (threaded?) "threaded" "non-threaded")))
 
 (define object-root "build/obj")
