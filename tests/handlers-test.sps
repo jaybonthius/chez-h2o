@@ -104,8 +104,20 @@
       (check (< (- (now-ms) start) 500)))
     (check-equal? "slept" (reply-body (sleeper)))))
 
-(test "200 requests on one HTTP/2 connection reach a loop-handler in order"
-  (let ([config (scratch-file "curl-config")] [before (length (log-items arrivals))])
+(define (sent-queries trace)
+  (let loop ([words (split-words (read-text trace))] [queries '()])
+    (cond
+      [(or (null? words) (null? (cdr words))) (reverse queries)]
+      [(and (string=? (car words) "GET") (eqv? 0 (string-search (cadr words) "/order?")))
+       (loop (cddr words) (cons (substring (cadr words) 7 (string-length (cadr words))) queries))]
+      [else (loop (cdr words) queries)])))
+
+;; Arrivals are compared with the order curl sent, not the order of its
+;; configuration, which curl 8.23 does not keep: it sent 0 to 99, then 127
+;; to 199, then 100 to 126.
+(test "200 requests on one HTTP/2 connection reach a loop-handler in the order they were sent"
+  (let ([config (scratch-file "curl-config")] [trace (scratch-file "curl-trace")]
+        [before (length (log-items arrivals))])
     (write-file! config
       (string->utf8
         (apply string-append
@@ -114,10 +126,12 @@
     (let ([connects (map string->number
                       (split-words
                         (run "curl" "-s" "--http2" "--parallel" "--parallel-max" "100"
-                          "--cacert" certificate "-w" "%{num_connects}\n" "-K" config)))])
+                          "--cacert" certificate "-w" "%{num_connects}\n" "--trace-ascii" trace "-K" config)))])
       (check-equal? 200 (length connects))
       (check-equal? 1 (apply + connects)))
-    (check-equal? (map number->string (iota 200)) (list-tail (log-items arrivals) before))))
+    (let ([sent (sent-queries trace)])
+      (check-equal? (map number->string (iota 200)) (sort (lambda (a b) (< (string->number a) (string->number b))) sent))
+      (check-equal? sent (list-tail (log-items arrivals) before)))))
 
 (define (start-killable . words)
   (let ([pid-file (scratch-file "pid")])
