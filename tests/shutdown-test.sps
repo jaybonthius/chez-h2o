@@ -13,7 +13,7 @@
 (define (hosts)
   (list (make-host (list (format "127.0.0.1:~a" port) (format "localhost:~a" port))
           (list
-            (route "/hello" (handler (lambda (r) (response 200 '() "hello"))))
+            (route "/hello" (handler (lambda (r) (log! arrivals 'hello) (response 200 '() "hello"))))
             (route "/events"
               (loop-handler
                 (lambda (r)
@@ -32,7 +32,7 @@
                   (let ([stream (make-stream (lambda () (log! closes 'late-closed)))])
                     (log! streams stream)
                     (stream-response 200 '() stream)))))
-            (route "/slow" (streaming-handler read-all))))))
+            (route "/slow" (streaming-handler (lambda (r) (log! arrivals 'slow) (read-all r))))))))
 
 (define the-server #f)
 (define slept (make-log))
@@ -78,8 +78,9 @@
     (server-stop! server)))
 
 (test "idle keep-alive connections are closed at once"
-  (let* ([server (start)] [client (slow-client "idle" "10")])
-    (sleep-ms 300)
+  (let* ([server (start)] [arrived (arrived? 'hello)] [client (slow-client "idle" "10")])
+    (check (wait-until 5000 arrived))
+    (sleep-ms 100)
     (let ([start (now-ms)])
       (server-stop! server)
       (check (< (- (now-ms) start) 500)))
@@ -87,8 +88,10 @@
 
 (test "a slow request body is cut off after shutdown-timeout"
   (let* ([server (start (server-options [on-error (lambda (c) (log! errors c))]
-                                    [shutdown-timeout 300]))] [client (slow-client "body" "10")])
-    (sleep-ms 300)
+                                    [shutdown-timeout 300]))]
+         [arrived (arrived? 'slow)]
+         [client (slow-client "body" "10")])
+    (check (wait-until 5000 arrived))
     (let ([start (now-ms)])
       (server-stop! server)
       (let ([elapsed (- (now-ms) start)])

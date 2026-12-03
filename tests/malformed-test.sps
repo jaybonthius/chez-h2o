@@ -94,6 +94,7 @@
 
 (test "a head sent one byte at a time is cut off at http1-request-timeout"
   (let-values ([(end seconds) (slow-client "head" "5")])
+    (printf "slow head cut off after ~a s\n" seconds)
     (check-equal? "closed" end)
     (check (< 0.9 seconds 1.5))))
 
