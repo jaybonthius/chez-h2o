@@ -77,6 +77,7 @@
   (define c-memset (foreign-procedure "memset" (uptr int size_t) uptr))
   (define c-socket (foreign-procedure __errno "socket" (int int int) int))
   (define c-setsockopt (foreign-procedure "setsockopt" (int int int u8* int) int))
+  (define c-fcntl (foreign-procedure (__varargs_after 2) "fcntl" (int int int) int))
   (define c-bind (foreign-procedure __errno "bind" (int u8* int) int))
   (define c-listen (foreign-procedure __errno "listen" (int int) int))
   (define c-close (foreign-procedure "close" (int) int))
@@ -168,6 +169,17 @@
       (bytevector-copy! sa start bytes 0 count)
       bytes))
 
+  (define (family-ref sa offset)
+    (if (= sa-family-size 1)
+        (bytevector-u8-ref sa offset)
+        (bytevector-u16-native-ref sa offset)))
+
+  (define (address-start! sa size length-offset family-offset family)
+    (when length-offset (bytevector-u8-set! sa length-offset size))
+    (if (= sa-family-size 1)
+        (bytevector-u8-set! sa family-offset family)
+        (bytevector-u16-native-set! sa family-offset family)))
+
   (define (peer-address req)
     (let* ([conn (foreign-ref 'uptr req req-conn)]
            [get-peername (foreign-ref 'uptr (foreign-ref 'uptr conn conn-callbacks)
@@ -175,7 +187,7 @@
            [sa (make-bytevector sockaddr-storage-size 0)])
       (if (= 0 ((foreign-procedure get-peername (uptr u8*) unsigned-32) conn sa))
           (values #f #f)
-          (let ([family (bytevector-u16-native-ref sa sockaddr-family)])
+          (let ([family (family-ref sa sockaddr-family)])
             (cond
               [(= family af-inet)
                (values (address->string af-inet (sockaddr-bytes sa sockaddr-in-addr 4))
@@ -242,13 +254,13 @@
       (cond
         [(= 1 (c-inet-pton af-inet address address-bytes))
          (let ([sa (make-bytevector sockaddr-in-size 0)])
-           (bytevector-u16-native-set! sa sockaddr-in-family af-inet)
+           (address-start! sa sockaddr-in-size sockaddr-in-length sockaddr-in-family af-inet)
            (bytevector-u16-set! sa sockaddr-in-port port (endianness big))
            (bytevector-copy! address-bytes 0 sa sockaddr-in-addr 4)
            (values af-inet sa))]
         [(= 1 (c-inet-pton af-inet6 address address-bytes))
          (let ([sa (make-bytevector sockaddr-in6-size 0)])
-           (bytevector-u16-native-set! sa sockaddr-in6-family af-inet6)
+           (address-start! sa sockaddr-in6-size sockaddr-in6-length sockaddr-in6-family af-inet6)
            (bytevector-u16-set! sa sockaddr-in6-port port (endianness big))
            (bytevector-copy! address-bytes 0 sa sockaddr-in6-addr 16)
            (values af-inet6 sa))]
@@ -264,6 +276,7 @@
       (let-values ([(fd errno) (c-socket family (logor sock-stream sock-cloexec) 0)])
         (when (< fd 0)
           (errorf who "cannot create a socket for ~a: ~a" address (c-strerror errno)))
+        (when (= sock-cloexec 0) (c-fcntl fd f-setfd fd-cloexec))
         (set-socket-option! fd sol-socket so-reuseaddr)
         (when (= family af-inet6) (set-socket-option! fd ipproto-ipv6 ipv6-v6only))
         (let*-values ([(bound errno) (c-bind fd sa (bytevector-length sa))]

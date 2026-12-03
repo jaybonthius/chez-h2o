@@ -1,4 +1,5 @@
 #include <arpa/inet.h>
+#include <fcntl.h>
 #include <netinet/in.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -12,6 +13,7 @@
 
 #define SIZE(name, type) printf("(define %s %zu)\n", name, sizeof(type))
 #define CONSTANT(name, value) printf("(define %s %lld)\n", name, (long long)(value))
+#define OFFSET(name, type, member) printf("(define %s %zu)\n", name, offsetof(type, member))
 /* The binding reads and writes each field with a fixed width; the assertion
    stops the build when H2O changes a field's width. */
 #define FIELD(name, type, member, width)                                                                                          \
@@ -143,23 +145,41 @@ int main(void)
     CONSTANT("af-inet", AF_INET);
     CONSTANT("af-inet6", AF_INET6);
     CONSTANT("sock-stream", SOCK_STREAM);
+    /* Where socket cannot make a descriptor close-on-exec, the binding
+       marks it just after. */
+#ifdef SOCK_CLOEXEC
     CONSTANT("sock-cloexec", SOCK_CLOEXEC);
+#else
+    CONSTANT("sock-cloexec", 0);
+#endif
+    CONSTANT("f-setfd", F_SETFD);
+    CONSTANT("fd-cloexec", FD_CLOEXEC);
     CONSTANT("sol-socket", SOL_SOCKET);
     CONSTANT("so-reuseaddr", SO_REUSEADDR);
     CONSTANT("ipproto-ipv6", IPPROTO_IPV6);
     CONSTANT("ipv6-v6only", IPV6_V6ONLY);
     CONSTANT("shut-rdwr", SHUT_RDWR);
     SIZE("sockaddr-storage-size", struct sockaddr_storage);
-    FIELD("sockaddr-family", struct sockaddr, sa_family, 2);
+    /* The family is two bytes on Linux and one on macOS, after a length
+       byte the caller sets. */
+    SIZE("sa-family-size", sa_family_t);
+    OFFSET("sockaddr-family", struct sockaddr, sa_family);
     CONSTANT("inet6-addrstrlen", INET6_ADDRSTRLEN);
     SIZE("sockaddr-in-size", struct sockaddr_in);
-    FIELD("sockaddr-in-family", struct sockaddr_in, sin_family, 2);
+    OFFSET("sockaddr-in-family", struct sockaddr_in, sin_family);
     FIELD("sockaddr-in-port", struct sockaddr_in, sin_port, 2);
     FIELD("sockaddr-in-addr", struct sockaddr_in, sin_addr, 4);
     SIZE("sockaddr-in6-size", struct sockaddr_in6);
-    FIELD("sockaddr-in6-family", struct sockaddr_in6, sin6_family, 2);
+    OFFSET("sockaddr-in6-family", struct sockaddr_in6, sin6_family);
     FIELD("sockaddr-in6-port", struct sockaddr_in6, sin6_port, 2);
     FIELD("sockaddr-in6-addr", struct sockaddr_in6, sin6_addr, 16);
+#ifdef __APPLE__
+    OFFSET("sockaddr-in-length", struct sockaddr_in, sin_len);
+    OFFSET("sockaddr-in6-length", struct sockaddr_in6, sin6_len);
+#else
+    printf("(define sockaddr-in-length #f)\n");
+    printf("(define sockaddr-in6-length #f)\n");
+#endif
 
     CONSTANT("ssl-filetype-pem", SSL_FILETYPE_PEM);
     return 0;

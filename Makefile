@@ -10,13 +10,15 @@ TESTS := $(sort $(wildcard tests/*-test.sps))
 
 H2O_SOURCE := vendor/h2o
 H2O_BUILD := build/h2o
-H2O_LIBRARY := $(H2O_BUILD)/cmake/libh2o-evloop.so
+H2O_LIBRARY := $(H2O_BUILD)/cmake/libh2o-evloop.$(if $(filter Darwin,$(shell uname -s)),dylib,so)
 # Brotli and zstd are required, for compression; every other optional
 # feature is off so that the build does not change with what happens to be
 # installed. Some cmake builds (Nix's) do not search the system prefix, so
-# pkg-config names it.
+# pkg-config names it; an empty OPENSSL_ROOT_DIR would turn off H2O's own
+# search, which finds Homebrew's OpenSSL, so it is given only when found.
+OPENSSL_PREFIX := $(shell pkg-config --variable=prefix openssl 2>/dev/null)
 H2O_CMAKE_OPTIONS = -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON \
-  -DOPENSSL_ROOT_DIR=$(shell pkg-config --variable=prefix openssl) \
+  $(if $(OPENSSL_PREFIX),-DOPENSSL_ROOT_DIR=$(OPENSSL_PREFIX)) \
   -DZLIB_ROOT=$(shell pkg-config --variable=prefix zlib) \
   -DWITH_MRUBY=OFF -DWITH_BROTLI=ON -DWITH_ZSTD=ON -DWITH_DTRACE=OFF \
   -DWITH_FUSION=OFF -DWITH_KTLS=OFF -DWITH_AEGIS=OFF -DWITH_IO_URING=OFF \
@@ -34,17 +36,19 @@ build: h2o
 h2o:
 	@mkdir -p $(H2O_BUILD)
 	@test -f $(H2O_BUILD)/cmake/CMakeCache.txt || \
-	  $(CAP) timeout $(BUILD_TIMEOUT) cmake -S $(H2O_SOURCE) -B $(H2O_BUILD)/cmake \
+	  $(CAP) cmake -S $(H2O_SOURCE) -B $(H2O_BUILD)/cmake \
 	    $(H2O_CMAKE_OPTIONS) > $(H2O_BUILD)/configure.log 2>&1 || \
 	  { cat $(H2O_BUILD)/configure.log; exit 1; }
-	@env -u MAKEFLAGS -u MAKELEVEL -u MFLAGS $(CAP) timeout $(BUILD_TIMEOUT) \
-	  cmake --build $(H2O_BUILD)/cmake --target libh2o-evloop --parallel $(shell nproc)
+	@env -u MAKEFLAGS -u MAKELEVEL -u MFLAGS $(CAP) \
+	  cmake --build $(H2O_BUILD)/cmake --target libh2o-evloop --parallel $(CPUS)
 	@$(MAKE) -s --no-print-directory $(H2O_BUILD)/layout.ss
+
+CPUS = $(shell nproc 2>/dev/null || sysctl -n hw.ncpu)
 
 # The generator is compiled with the flags H2O was compiled with, so it
 # sees the same struct layouts.
 $(H2O_BUILD)/layout.ss: src/h2o/layout.c $(H2O_LIBRARY)
-	cc $$(sed -n 's/^C_\(DEFINES\|INCLUDES\|FLAGS\) = //p' \
+	cc $$(sed -n -E 's/^C_(DEFINES|INCLUDES|FLAGS) = //p' \
 	  $(H2O_BUILD)/cmake/CMakeFiles/libh2o-evloop.dir/flags.make) -std=gnu11 \
 	  -DH2O_SHARED_OBJECT='"$(abspath $(H2O_LIBRARY))"' -o $(H2O_BUILD)/layout src/h2o/layout.c
 	$(H2O_BUILD)/layout > $@.new && mv $@.new $@
