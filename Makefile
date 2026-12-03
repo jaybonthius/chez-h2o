@@ -14,10 +14,11 @@ H2O_LIBRARY := $(H2O_BUILD)/cmake/libh2o-evloop.$(if $(filter Darwin,$(shell una
 # Brotli and zstd are required, for compression; every other optional
 # feature is off so that the build does not change with what happens to be
 # installed. Some cmake builds (Nix's) do not search the system prefix, so
-# pkg-config names it. Homebrew's openssl@3 is keg-only, so pkg-config
-# finds none there, and H2O's own search would take Homebrew's openssl,
-# which is OpenSSL 4, whose const getters H2O's C does not compile against.
-OPENSSL_PREFIX := $(or $(shell pkg-config --variable=prefix openssl 2>/dev/null),$(if $(filter Darwin,$(shell uname -s)),$(shell brew --prefix openssl@3 2>/dev/null)))
+# pkg-config names it. On macOS Homebrew's openssl@3 is taken over what
+# pkg-config finds: Homebrew's openssl is OpenSSL 4, whose const getters
+# H2O's C does not compile against, and openssl@3 is keg-only, so
+# pkg-config finds OpenSSL 4 whenever both are installed.
+OPENSSL_PREFIX := $(or $(if $(filter Darwin,$(shell uname -s)),$(wildcard $(shell brew --prefix openssl@3 2>/dev/null))),$(shell pkg-config --variable=prefix openssl 2>/dev/null))
 H2O_CMAKE_OPTIONS = -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON \
   $(if $(OPENSSL_PREFIX),-DOPENSSL_ROOT_DIR=$(OPENSSL_PREFIX)) \
   -DZLIB_ROOT=$(shell pkg-config --variable=prefix zlib) \
@@ -46,12 +47,13 @@ h2o:
 
 CPUS = $(shell nproc 2>/dev/null || sysctl -n hw.ncpu)
 
+H2O_FLAGS = $(H2O_BUILD)/cmake/CMakeFiles/libh2o-evloop.dir/flags.make
+
 # The generator is compiled with the flags H2O was compiled with, so it
-# sees the same struct layouts.
+# sees the same struct layouts. The command is one line: the make 3.81
+# that macOS ships garbled it when it was continued with backslashes.
 $(H2O_BUILD)/layout.ss: src/h2o/layout.c $(H2O_LIBRARY)
-	cc $$(sed -n -E 's/^C_(DEFINES|INCLUDES|FLAGS) = //p' \
-	  $(H2O_BUILD)/cmake/CMakeFiles/libh2o-evloop.dir/flags.make) -std=gnu11 \
-	  -DH2O_SHARED_OBJECT='"$(abspath $(H2O_LIBRARY))"' -o $(H2O_BUILD)/layout src/h2o/layout.c
+	cc $$(sed -n -E 's/^C_(DEFINES|INCLUDES|FLAGS) = //p' $(H2O_FLAGS)) -std=gnu11 -DH2O_SHARED_OBJECT='"$(abspath $(H2O_LIBRARY))"' -o $(H2O_BUILD)/layout src/h2o/layout.c
 	$(H2O_BUILD)/layout > $@.new && mv $@.new $@
 
 # One process per test file, so a crash, a stuck thread or leaked global
