@@ -14,9 +14,10 @@ H2O_LIBRARY := $(H2O_BUILD)/cmake/libh2o-evloop.$(if $(filter Darwin,$(shell una
 # Brotli and zstd are required, for compression; every other optional
 # feature is off so that the build does not change with what happens to be
 # installed. Some cmake builds (Nix's) do not search the system prefix, so
-# pkg-config names it; an empty OPENSSL_ROOT_DIR would turn off H2O's own
-# search, which finds Homebrew's OpenSSL, so it is given only when found.
-OPENSSL_PREFIX := $(shell pkg-config --variable=prefix openssl 2>/dev/null)
+# pkg-config names it. Homebrew's openssl@3 is keg-only, so pkg-config
+# finds none there, and H2O's own search would take Homebrew's openssl,
+# which is OpenSSL 4, whose const getters H2O's C does not compile against.
+OPENSSL_PREFIX := $(or $(shell pkg-config --variable=prefix openssl 2>/dev/null),$(if $(filter Darwin,$(shell uname -s)),$(shell brew --prefix openssl@3 2>/dev/null)))
 H2O_CMAKE_OPTIONS = -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON \
   $(if $(OPENSSL_PREFIX),-DOPENSSL_ROOT_DIR=$(OPENSSL_PREFIX)) \
   -DZLIB_ROOT=$(shell pkg-config --variable=prefix zlib) \
