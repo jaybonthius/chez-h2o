@@ -48,7 +48,7 @@ make SCHEME=/path/to/chez-10.4.1/scheme test
 make SCHEME=/path/to/chez-10.4.1/scheme bench
 ```
 
-`CAP` prefixes every build, test and benchmark process, for example `CAP="systemd-run --user --scope -q -p MemoryMax=8G"`. The tests need `curl`, `openssl` and `python3`.
+`CAP` prefixes every build, test and benchmark process, for example `CAP="systemd-run --user --scope -q -p MemoryMax=8G"`. The tests need a `curl` that decodes brotli and zstd (on macOS, Homebrew's `curl`: macOS's own decodes neither), `openssl` and `python3`.
 
 Programs import `(h2o)` with `--libdirs /path/to/chez-h2o/build/obj/src`. The compiled library loads H2O from this checkout's `build/h2o`, so moving the checkout needs a rebuild.
 
