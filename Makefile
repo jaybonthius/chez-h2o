@@ -3,8 +3,6 @@ CAP ?=
 OBJ := build/obj
 LIBDIRS := src::$(OBJ)/src:tests/lib::$(OBJ)/tests/lib
 RUN := $(SCHEME) --libdirs $(LIBDIRS) --script tests/run.ss
-BUILD_TIMEOUT ?= 1800
-TEST_TIMEOUT ?= 300
 BENCH_PORT ?= 18501
 TESTS := $(sort $(wildcard tests/*-test.sps))
 
@@ -31,7 +29,7 @@ H2O_CMAKE_OPTIONS = -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON \
 # Phony so that Chez, which tracks what each object was built against,
 # decides what is stale.
 build: h2o
-	$(CAP) timeout $(BUILD_TIMEOUT) $(SCHEME) -q --script build.ss
+	$(CAP) $(SCHEME) -q --script build.ss
 
 # cmake decides what is stale in H2O. Its make would otherwise join this
 # make's job server and warn.
@@ -62,12 +60,12 @@ $(H2O_BUILD)/layout.ss: src/h2o/layout.c $(H2O_LIBRARY)
 test: $(TESTS:%=run/%)
 
 $(TESTS:%=run/%): run/%: build
-	@SCHEME=$(SCHEME) $(CAP) timeout $(TEST_TIMEOUT) $(RUN) ./$(OBJ)/$(*:.sps=.so)
+	@SCHEME=$(SCHEME) $(CAP) $(RUN) ./$(OBJ)/$(*:.sps=.so)
 
 bench: build
 	@mkdir -p build/bench
 	cc -O2 -o build/bench/client bench/client.c
-	$(CAP) timeout $(TEST_TIMEOUT) bench/run.sh "$(RUN)" $(BENCH_PORT)
+	$(CAP) bench/run.sh "$(RUN)" $(BENCH_PORT)
 
 clean:
 	rm -rf build

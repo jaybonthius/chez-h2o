@@ -9,6 +9,7 @@ jobs:
   test:
     name: ${{ matrix.runner }}
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -26,3 +27,4 @@ jobs:
       - uses: jaybonthius/setup-chez-scheme@v1
       - run: make build
       - run: make test
+        timeout-minutes: 15
