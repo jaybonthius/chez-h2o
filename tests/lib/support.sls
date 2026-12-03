@@ -41,9 +41,18 @@
         (map (lambda (c) (if (char=? c #\') "'\\''" (string c))) (string->list s)))
       "'"))
 
+  ;; Not system, which macOS's C library runs under one lock held until the
+  ;; command ends, so a command run in the background would hold up every
+  ;; other. The command's end closes the pipe.
   (define (run . words)
     (let ([out (scratch-file "out")])
-      (system (format "~{~a~^ ~} > ~a 2>&1" (map shell-quote words) out))
+      (let-values ([(to from errors pid)
+                    (open-process-ports (format "~{~a~^ ~} > ~a 2>&1" (map shell-quote words) out)
+                      (buffer-mode block) (native-transcoder))])
+        (close-port to)
+        (get-string-all from)
+        (close-port from)
+        (close-port errors))
       (read-text out)))
 
   (define-record-type reply (nongenerative) (fields status version headers body))
