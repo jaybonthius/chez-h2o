@@ -36,7 +36,7 @@ build: h2o
 h2o:
 	@mkdir -p $(H2O_BUILD)
 	@test -f $(H2O_BUILD)/cmake/CMakeCache.txt || \
-	  $(CAP) cmake -S $(H2O_SOURCE) -B $(H2O_BUILD)/cmake \
+	  CC='$(CC)' $(CAP) cmake -S $(H2O_SOURCE) -B $(H2O_BUILD)/cmake \
 	    $(H2O_CMAKE_OPTIONS) > $(H2O_BUILD)/configure.log 2>&1 || \
 	  { cat $(H2O_BUILD)/configure.log; exit 1; }
 	@env -u MAKEFLAGS -u MAKELEVEL -u MFLAGS $(CAP) \
@@ -51,7 +51,7 @@ H2O_FLAGS = $(H2O_BUILD)/cmake/CMakeFiles/libh2o-evloop.dir/flags.make
 # sees the same struct layouts. The command is one line: the make 3.81
 # that macOS ships garbled it when it was continued with backslashes.
 $(H2O_BUILD)/layout.ss: src/h2o/layout.c $(H2O_LIBRARY)
-	cc $$(sed -n -E 's/^C_(DEFINES|INCLUDES|FLAGS) = //p' $(H2O_FLAGS)) -std=gnu11 -DH2O_SHARED_OBJECT='"$(abspath $(H2O_LIBRARY))"' -o $(H2O_BUILD)/layout src/h2o/layout.c
+	$(CC) $$(sed -n -E 's/^C_(DEFINES|INCLUDES|FLAGS) = //p' $(H2O_FLAGS)) -std=gnu11 -DH2O_SHARED_OBJECT='"$(abspath $(H2O_LIBRARY))"' -o $(H2O_BUILD)/layout src/h2o/layout.c
 	$(H2O_BUILD)/layout > $@.new && mv $@.new $@
 
 # One process per test file, so a crash, a stuck thread or leaked global
@@ -64,7 +64,7 @@ $(TESTS:%=run/%): run/%: build
 
 bench: build
 	@mkdir -p build/bench
-	cc -O2 -o build/bench/client bench/client.c
+	$(CC) -O2 -o build/bench/client bench/client.c
 	$(CAP) bench/run.sh "$(RUN)" $(BENCH_PORT)
 
 clean:
