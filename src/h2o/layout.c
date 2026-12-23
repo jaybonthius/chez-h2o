@@ -1,26 +1,55 @@
 #include <arpa/inet.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/un.h>
 #include <openssl/ssl.h>
 #include "h2o.h"
 #include "h2o/multithread.h"
 #include "h2o/socket/evloop.h"
 
-#define SIZE(name, type) printf("(define %s %zu)\n", name, sizeof(type))
-#define CONSTANT(name, value) printf("(define %s %lld)\n", name, (long long)(value))
-#define OFFSET(name, type, member) printf("(define %s %zu)\n", name, offsetof(type, member))
+/* A compiler for another system makes programs that do not run here, so
+   this program, given an argument, prints an assertion of each number for
+   that compiler to check. */
+#ifdef H2O_LAYOUT_ASSERTIONS
+#include H2O_LAYOUT_ASSERTIONS
+#else
+
+static int assertions;
+
+static void print_number(const char *name, long long value, const char *expression)
+{
+    if (assertions)
+        printf("_Static_assert(%s == %lld, \"%s\");\n", expression, value, name);
+    else
+        printf("(define %s %lld)\n", name, value);
+}
+
+#define SIZE(name, type) print_number(name, sizeof(type), "sizeof(" #type ")")
+#define CONSTANT(name, value) print_number(name, (long long)(value), #value)
+#define OFFSET(name, type, member) print_number(name, offsetof(type, member), "offsetof(" #type ", " #member ")")
 /* The binding reads and writes each field with a fixed width; the assertion
    stops the build when H2O changes a field's width. */
 #define FIELD(name, type, member, width)                                                                                          \
     do {                                                                                                                           \
         _Static_assert(sizeof(((type *)0)->member) == (width), name);                                                              \
-        printf("(define %s %zu)\n", name, offsetof(type, member));                                                                 \
+        OFFSET(name, type, member);                                                                                                \
     } while (0)
+
+/* On an Intel Mac the plain name is an older lstat, whose struct has a
+   32-bit inode. */
+#if defined(__APPLE__) && defined(__x86_64__)
+#define LSTAT_ENTRY "lstat$INODE64"
+#else
+#define LSTAT_ENTRY "lstat"
+#endif
 
 /* offsetof cannot name a bit-field, so find its byte and mask by setting it. */
 static void handler_streaming_bit(void)
@@ -38,9 +67,25 @@ static void handler_streaming_bit(void)
     }
 }
 
-int main(void)
+static void not_numbers(void)
 {
     printf("(define h2o-shared-object \"%s\")\n", H2O_SHARED_OBJECT);
+    printf("(define size-max %zu)\n", (size_t)SIZE_MAX);
+    handler_streaming_bit();
+#ifndef __APPLE__
+    printf("(define sockaddr-in-length #f)\n");
+    printf("(define sockaddr-in6-length #f)\n");
+    printf("(define sockaddr-un-length #f)\n");
+#endif
+    printf("(define lstat-entry \"%s\")\n", LSTAT_ENTRY);
+}
+
+int main(int argc, char **argv)
+{
+    (void)argv;
+    assertions = argc > 1;
+    if (!assertions)
+        not_numbers();
 
     SIZE("iovec-size", h2o_iovec_t);
     FIELD("iovec-base", h2o_iovec_t, base, 8);
@@ -72,7 +117,6 @@ int main(void)
 
     SIZE("handler-size", h2o_handler_t);
     FIELD("handler-on-req", h2o_handler_t, on_req, 8);
-    handler_streaming_bit();
 
     SIZE("generator-size", h2o_generator_t);
     FIELD("generator-proceed", h2o_generator_t, proceed, 8);
@@ -99,7 +143,7 @@ int main(void)
     FIELD("req-write-req-cb", h2o_req_t, write_req.cb, 8);
     FIELD("req-write-req-ctx", h2o_req_t, write_req.ctx, 8);
     FIELD("req-proceed-req", h2o_req_t, proceed_req, 8);
-    printf("(define req-pool %zu)\n", offsetof(h2o_req_t, pool));
+    OFFSET("req-pool", h2o_req_t, pool);
 
     FIELD("conn-callbacks", h2o_conn_t, callbacks, 8);
     FIELD("conn-callbacks-get-peername", h2o_conn_callbacks_t, get_peername, 8);
@@ -140,10 +184,10 @@ int main(void)
     CONSTANT("file-flag-send-compressed", H2O_FILE_FLAG_SEND_COMPRESSED);
     CONSTANT("socket-flag-dont-read", H2O_SOCKET_FLAG_DONT_READ);
     CONSTANT("somaxconn", H2O_SOMAXCONN);
-    printf("(define size-max %zu)\n", (size_t)SIZE_MAX);
 
     CONSTANT("af-inet", AF_INET);
     CONSTANT("af-inet6", AF_INET6);
+    CONSTANT("af-unix", AF_UNIX);
     CONSTANT("sock-stream", SOCK_STREAM);
     /* Where socket cannot make a descriptor close-on-exec, the binding
        marks it just after. */
@@ -176,11 +220,30 @@ int main(void)
 #ifdef __APPLE__
     OFFSET("sockaddr-in-length", struct sockaddr_in, sin_len);
     OFFSET("sockaddr-in6-length", struct sockaddr_in6, sin6_len);
-#else
-    printf("(define sockaddr-in-length #f)\n");
-    printf("(define sockaddr-in6-length #f)\n");
+    OFFSET("sockaddr-un-length", struct sockaddr_un, sun_len);
 #endif
+    SIZE("sockaddr-un-size", struct sockaddr_un);
+    OFFSET("sockaddr-un-family", struct sockaddr_un, sun_family);
+    OFFSET("sockaddr-un-path", struct sockaddr_un, sun_path);
+
+    CONSTANT("f-getfl", F_GETFL);
+    CONSTANT("f-setfl", F_SETFL);
+    CONSTANT("o-nonblock", O_NONBLOCK);
+    CONSTANT("o-rdonly", O_RDONLY);
+    CONSTANT("o-cloexec", O_CLOEXEC);
+    CONSTANT("lock-ex", LOCK_EX);
+    CONSTANT("eintr", EINTR);
+    CONSTANT("econnrefused", ECONNREFUSED);
+    SIZE("stat-size", struct stat);
+    OFFSET("stat-dev", struct stat, st_dev);
+    SIZE("stat-dev-size", dev_t);
+    FIELD("stat-ino", struct stat, st_ino, 8);
+    OFFSET("stat-mode", struct stat, st_mode);
+    SIZE("stat-mode-size", mode_t);
+    CONSTANT("s-ifmt", S_IFMT);
+    CONSTANT("s-ifsock", S_IFSOCK);
 
     CONSTANT("ssl-filetype-pem", SSL_FILETYPE_PEM);
     return 0;
 }
+#endif

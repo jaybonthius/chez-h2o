@@ -1,6 +1,11 @@
+;; open makes the listening socket and returns its descriptor and a
+;; procedure to call when it closes.
 (define-record-type listener
   (nongenerative) (sealed #t)
-  (fields address port certificate key))
+  (fields open certificate key))
+
+(define (address-listener address port certificate key)
+  (make-listener (lambda () (values (listen-socket 'start-server address port) void)) certificate key))
 
 (define (check-listener who address port)
   (unless (string? address) (assertion-violationf who "~s is not an address" address))
@@ -9,13 +14,23 @@
 
 (define (http-listener address port)
   (check-listener 'http-listener address port)
-  (make-listener address port #f #f))
+  (address-listener address port #f #f))
+
+(define unix-listener
+  (case-lambda
+    [(path) (unix-listener path #o600)]
+    [(path mode)
+     (unless (and (string? path) (fx> (string-length path) 0) (not (memv #\nul (string->list path))))
+       (assertion-violationf 'unix-listener "~s is not a file name" path))
+     (unless (and (fixnum? mode) (fx<= 0 mode #o777))
+       (assertion-violationf 'unix-listener "~s is not a file mode" mode))
+     (make-listener (lambda () (listen-unix-socket 'start-server path mode)) #f #f)]))
 
 (define (https-listener address port certificate key)
   (check-listener 'https-listener address port)
   (unless (and (string? certificate) (string? key))
     (assertion-violationf 'https-listener "~s and ~s are not file names" certificate key))
-  (make-listener address port certificate key))
+  (address-listener address port certificate key))
 
 ;; H2O stores a host without brackets and 65535 as "the scheme's default
 ;; port".

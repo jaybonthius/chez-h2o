@@ -32,7 +32,9 @@
     size-max
 
     c-memcpy-from c-memcpy-to c-memset c-close c-shutdown c-strerror
-    listen-socket
+    listen-socket listen-unix-socket
+
+    built-in-encodings
 
     h2o-config-init h2o-config-dispose h2o-register-host
     h2o-config-register-path h2o-create-handler h2o-file-register
@@ -56,7 +58,28 @@
 
   (include "build/h2o/layout.ss")
 
-  (define h2o-library (load-shared-object h2o-shared-object))
+  ;; H2O's build stands beside this library's source, wherever that is, or
+  ;; beside its compiled object. A program linked with H2O already has its
+  ;; entries, which Chez finds only once the program itself is loaded as a
+  ;; shared object.
+  (define h2o-library
+    (begin
+      (load-shared-object #f)
+      (unless (foreign-entry? "h2o_config_init")
+        (let ([name (string-append "h2o/build/h2o/" h2o-shared-object)])
+          (let loop ([directories (library-directories)])
+            (cond
+              [(null? directories)
+               (errorf 'h2o "~a is in none of the library directories ~s" name (library-directories))]
+              [(find file-exists? (list (path-build (caar directories) name) (path-build (cdar directories) name)))
+               => load-shared-object]
+              [else (loop (cdr directories))]))))))
+
+  ;; H2O can be built without brotli and without zstd.
+  (define built-in-encodings
+    (append (if (foreign-entry? "h2o_compress_zstd_open") '(zstd) '())
+            (if (foreign-entry? "h2o_compress_brotli_open") '(br) '())
+            '(gzip)))
 
   (define-ftype iovec (struct [base uptr] [len size_t]))
 
@@ -83,6 +106,14 @@
   (define c-close (foreign-procedure "close" (int) int))
   (define c-shutdown (foreign-procedure "shutdown" (int int) int))
   (define c-inet-pton (foreign-procedure "inet_pton" (int string u8*) int))
+  (define c-connect (foreign-procedure __errno "connect" (int u8* int) int))
+  (define c-chmod (foreign-procedure __errno "chmod" (string int) int))
+  (define c-unlink (foreign-procedure __errno "unlink" (string) int))
+  (define c-lstat (foreign-procedure __errno lstat-entry (string u8*) int))
+  (define c-open (foreign-procedure (__varargs_after 2) __errno "open" (string int int) int))
+  ;; Another process may hold the lock, and a wait that is not collect-safe
+  ;; would hold up every collection.
+  (define c-flock (foreign-procedure __collect_safe __errno "flock" (int int) int))
   (define c-strerror (foreign-procedure "strerror" (int) string))
   (define c-inet-ntop (foreign-procedure "inet_ntop" (int u8* u8* unsigned-32) uptr))
 
@@ -271,12 +302,16 @@
       (bytevector-s32-native-set! one 0 1)
       (c-setsockopt fd level option one 4)))
 
+  (define (open-socket who family address)
+    (let-values ([(fd errno) (c-socket family (logor sock-stream sock-cloexec) 0)])
+      (when (< fd 0)
+        (errorf who "cannot create a socket for ~a: ~a" address (c-strerror errno)))
+      (when (= sock-cloexec 0) (c-fcntl fd f-setfd fd-cloexec))
+      fd))
+
   (define (listen-socket who address port)
     (let-values ([(family sa) (socket-address who address port)])
-      (let-values ([(fd errno) (c-socket family (logor sock-stream sock-cloexec) 0)])
-        (when (< fd 0)
-          (errorf who "cannot create a socket for ~a: ~a" address (c-strerror errno)))
-        (when (= sock-cloexec 0) (c-fcntl fd f-setfd fd-cloexec))
+      (let ([fd (open-socket who family address)])
         (set-socket-option! fd sol-socket so-reuseaddr)
         (when (= family af-inet6) (set-socket-option! fd ipproto-ipv6 ipv6-v6only))
         (let*-values ([(bound errno) (c-bind fd sa (bytevector-length sa))]
@@ -284,4 +319,86 @@
           (unless (= listening 0)
             (c-close fd)
             (errorf who "cannot listen on ~a port ~a: ~a" address port (c-strerror errno))))
-        fd))))
+        fd)))
+
+  (define (unix-address who path)
+    (let ([bytes (string->utf8 path)]
+          [sa (make-bytevector sockaddr-un-size 0)]
+          [limit (- sockaddr-un-size sockaddr-un-path 1)])
+      (when (> (bytevector-length bytes) limit)
+        (errorf who "~s is too long for a socket file: ~a bytes, and the system's limit is ~a"
+          path (bytevector-length bytes) limit))
+      (address-start! sa sockaddr-un-size sockaddr-un-length sockaddr-un-family af-unix)
+      (bytevector-copy! bytes 0 sa sockaddr-un-path (bytevector-length bytes))
+      sa))
+
+  ;; What is at a path itself, not at what a link there names: a pair of
+  ;; its device and inode, and whether it is a socket; or #f and #f.
+  (define (file-at path)
+    (let ([st (make-bytevector stat-size)])
+      (define (field offset size) (bytevector-uint-ref st offset (native-endianness) size))
+      (let-values ([(result errno) (c-lstat path st)])
+        (if (= result 0)
+            (values (cons (field stat-dev stat-dev-size) (field stat-ino 8))
+                    (= (logand (field stat-mode stat-mode-size) s-ifmt) s-ifsock))
+            (values #f #f)))))
+
+  ;; Two servers starting at once could each take the other's fresh file for
+  ;; a stale one, so each holds a lock on the folder from the look at the
+  ;; file until it listens. The lock goes with its descriptor and leaves no
+  ;; file behind.
+  (define (with-folder-locked who path thunk)
+    (let ([folder (if (string=? (path-parent path) "") "." (path-parent path))])
+      (let-values ([(fd errno) (c-open folder (logor o-rdonly o-cloexec) 0)])
+        (when (< fd 0) (errorf who "cannot open the folder ~a: ~a" folder (c-strerror errno)))
+        (dynamic-wind
+          void
+          (lambda ()
+            (let retry ()
+              (let-values ([(result errno) (c-flock fd lock-ex)])
+                (unless (= result 0)
+                  (if (= errno eintr)
+                      (retry)
+                      (errorf who "cannot lock the folder ~a: ~a" folder (c-strerror errno))))))
+            (thunk))
+          (lambda () (c-close fd))))))
+
+  ;; Only a refused connection shows that nothing listens. A server too busy
+  ;; to accept would block the connection, so the socket does not wait.
+  (define (remove-stale-socket! who path sa)
+    (let-values ([(id socket?) (file-at path)])
+      (when id
+        (unless socket?
+          (errorf who "~a is not a socket, so it is left alone" path))
+        (let ([fd (open-socket who af-unix path)])
+          (c-fcntl fd f-setfl (logor o-nonblock (c-fcntl fd f-getfl 0)))
+          (let-values ([(result errno) (c-connect fd sa (bytevector-length sa))])
+            (c-close fd)
+            (cond
+              [(= result 0) (errorf who "another server listens on ~a" path)]
+              [(= errno econnrefused) (c-unlink path)]
+              [else (errorf who "~a is in use: ~a" path (c-strerror errno))]))))))
+
+  ;; A socket takes no connection until it listens, so its file has its mode
+  ;; before anyone can connect; the process's umask is every thread's.
+  ;; Returns the descriptor and a procedure that removes the file, unless
+  ;; another has taken its place.
+  (define (listen-unix-socket who path mode)
+    (let ([sa (unix-address who path)])
+      (with-folder-locked who path
+        (lambda ()
+          (remove-stale-socket! who path sa)
+          (let ([fd (open-socket who af-unix path)])
+            (define (fail what errno)
+              (c-close fd)
+              (errorf who "cannot ~a ~a: ~a" what path (c-strerror errno)))
+            (let-values ([(result errno) (c-bind fd sa (bytevector-length sa))])
+              (unless (= result 0) (fail "listen on" errno)))
+            (let-values ([(id socket?) (file-at path)])
+              (define (remove!)
+                (let-values ([(now socket?) (file-at path)])
+                  (when (and id (equal? now id)) (c-unlink path))))
+              (let*-values ([(changed errno) (c-chmod path mode)]
+                            [(result errno) (if (= changed 0) (c-listen fd somaxconn) (values -1 errno))])
+                (unless (= result 0) (remove!) (fail "listen on" errno)))
+              (values fd remove!))))))))

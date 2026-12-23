@@ -1,7 +1,7 @@
 (library (h2o server)
   (export
     start-server server? server-stop! server-options
-    http-listener https-listener make-host
+    http-listener https-listener unix-listener make-host
     route handler streaming-handler loop-handler files compress encodings qualities max-age
     send-early-hints!
     response response? response-status response-headers response-body stream-response
@@ -307,8 +307,11 @@
   (define (close-listeners! server)
     (let ([core (server-core server)])
       (vector-for-each
-        (lambda (socket) (h2o-socket-read-stop socket) (h2o-socket-close socket))
-        (hashtable-keys (core-listeners core)))
+        (lambda (cell)
+          (h2o-socket-read-stop (car cell))
+          ((cddr cell))
+          (h2o-socket-close (car cell)))
+        (hashtable-cells (core-listeners core)))
       (hashtable-clear! (core-listeners core))))
 
   (define (callable! server code)
@@ -547,22 +550,20 @@
                        (listener-key listener))])
             (core-tls-contexts-set! core (cons tls (core-tls-contexts core)))
             (foreign-set! 'uptr accept accept-ctx-ssl-ctx tls)))
-        (let ([socket (h2o-evloop-socket-create loop
-                        (listen-socket 'start-server (listener-address listener)
-                          (listener-port listener))
-                        socket-flag-dont-read)])
-          (hashtable-set! (core-listeners core) socket accept)
+        (let*-values ([(fd closing!) ((listener-open listener))]
+                      [(socket) (h2o-evloop-socket-create loop fd socket-flag-dont-read)])
+          (hashtable-set! (core-listeners core) socket (cons accept closing!))
           (h2o-socket-read-start socket (entry server 'accept))))))
 
   (define (accept! server listener)
     (let ([core (server-core server)])
-      (let ([accept (hashtable-ref (core-listeners core) listener #f)]
+      (let ([listening (hashtable-ref (core-listeners core) listener #f)]
             [socket (h2o-evloop-socket-accept listener)])
-        (when (and accept (not (= socket 0)))
+        (when (and listening (not (= socket 0)))
           (foreign-set! 'uptr socket socket-on-close-cb (entry server 'socket-close))
           (foreign-set! 'uptr socket socket-on-close-data socket)
           (hashtable-set! (core-sockets core) socket #t)
-          (h2o-accept accept socket)))))
+          (h2o-accept (car listening) socket)))))
 
   ;; Handles partial setup too, so a failed start frees what it made.
   (define (dispose! server)
@@ -783,7 +784,9 @@
   ;; Given a hint, H2O still checks that the client accepts the encoding,
   ;; counting an element of Accept-Encoding only as a bare name; counting
   ;; any other way here would leave a response uncompressed. So br;q=0 is
-  ;; not accepted, and neither is br;q=0.5.
+  ;; not accepted, and neither is br;q=0.5. An encoding H2O was built
+  ;; without is passed over: asked for by a hint, it would leave the
+  ;; response uncompressed.
   (define (preferred-encoding req order)
     (let ([accepted
            (fold-left
@@ -794,7 +797,7 @@
              '()
              (request-header-list req))])
       (find (lambda (name)
-              (exists (lambda (element) (string-ci=? element (symbol->string name))) accepted))
+              (and (memq name built-in-encodings) (exists (lambda (element) (string-ci=? element (symbol->string name))) accepted)))
             order)))
 
   ;; H2O's compress filter takes br before zstd before gzip whatever the

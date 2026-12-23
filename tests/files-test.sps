@@ -76,6 +76,14 @@
 (test "a missing file with nothing after files is a 404"
   (check-equal? 404 (reply-status (curl (string-append base "/only-files/missing.txt")))))
 
+;; make test-static runs these on an H2O without brotli and zstd.
+(define built-in (if (equal? (getenv "CHEZ_H2O_ENCODINGS") "gzip") '("gzip") '("gzip" "br" "zstd")))
+
+(define (built-in-only encoding) (and (member encoding built-in) encoding))
+
+;; The first of these that H2O was built with.
+(define (first-of . encodings) (find built-in-only encodings))
+
 (test "a precompressed file is chosen by Accept-Encoding"
   (define (fetch encoding)
     (let ([r (curl "-H" (string-append "Accept-Encoding: " encoding)
@@ -95,22 +103,22 @@
   (for-each
     (lambda (encoding)
       (let ([r (compressed "/text" encoding)])
-        (check-equal? encoding (reply-header r "content-encoding"))
+        (check-equal? (built-in-only encoding) (reply-header r "content-encoding"))
         (check-equal? long-text (reply-body r))))
     '("gzip" "br" "zstd")))
 
 (define chrome-encodings "gzip, deflate, br, zstd")
 
 (test "compress uses the first of its encodings that the client accepts"
-  (check-equal? "zstd" (reply-header (compressed "/text" chrome-encodings) "content-encoding"))
-  (check-equal? "br" (reply-header (compressed "/text" "br, gzip") "content-encoding"))
+  (check-equal? (first-of "zstd" "gzip") (reply-header (compressed "/text" chrome-encodings) "content-encoding"))
+  (check-equal? (first-of "br" "gzip") (reply-header (compressed "/text" "br, gzip") "content-encoding"))
   (check-equal? "gzip" (reply-header (compressed "/text" "gzip") "content-encoding"))
-  (check-equal? "br" (reply-header (compressed "/br-first" chrome-encodings) "content-encoding"))
-  (check-equal? "zstd" (reply-header (compressed "/br-first" "zstd, gzip") "content-encoding"))
+  (check-equal? (first-of "br" "gzip") (reply-header (compressed "/br-first" chrome-encodings) "content-encoding"))
+  (check-equal? (first-of "zstd" "gzip") (reply-header (compressed "/br-first" "zstd, gzip") "content-encoding"))
   (check-equal? long-text (reply-body (compressed "/br-first" chrome-encodings))))
 
 (test "compress skips an encoding given with parameters, such as q=0"
-  (check-equal? "br" (reply-header (compressed "/text" "zstd;q=0, br") "content-encoding"))
+  (check-equal? (built-in-only "br") (reply-header (compressed "/text" "zstd;q=0, br") "content-encoding"))
   (check-equal? #f (reply-header (compressed "/text" "zstd;q=0") "content-encoding")))
 
 (test "compress leaves a small body or a type that does not compress as it is"
@@ -136,7 +144,7 @@
       (let ([r (compressed "/best" encoding)])
         (check-equal? encoding (reply-header r "content-encoding"))
         (check-equal? varied-text (reply-body r))))
-    '("gzip" "br" "zstd"))
+    built-in)
   (check-equal? (size-sent "/best" "br") (size-sent "/best-br" "br"))
   (check-equal? (size-sent "/varied" "gzip") (size-sent "/best-br" "gzip"))
   (check-equal? (size-sent "/varied" "zstd") (size-sent "/best-br" "zstd")))
@@ -158,7 +166,7 @@
           (check-equal? (apply string-append (map (lambda (i) (format "data: event ~a\n\n" i)) (iota 20)))
             (reply-body r)))))
     (list "gzip" "br" "zstd" chrome-encodings)
-    '("gzip" "br" "zstd" "zstd")))
+    (list "gzip" (built-in-only "br") (built-in-only "zstd") (first-of "zstd" "gzip"))))
 
 (test "max-age adds Cache-Control to successful responses of its route"
   (check-equal? "max-age=60" (reply-header (curl (string-append base "/cached")) "cache-control"))

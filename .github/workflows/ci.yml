@@ -30,3 +30,14 @@ jobs:
       - run: make build
       - run: make test
         timeout-minutes: 15
+      - if: matrix.runner == 'ubuntu-24.04' || matrix.runner == 'macos-26'
+        run: make test-static
+        timeout-minutes: 20
+      # A program can carry this library in a folder it was not built in.
+      - if: matrix.runner == 'ubuntu-24.04' || matrix.runner == 'macos-26'
+        run: |
+          mkdir "$RUNNER_TEMP/moved"
+          mv src "$RUNNER_TEMP/moved/"
+          cd "$RUNNER_TEMP/moved"
+          echo '(import (chezscheme) (h2o)) (server-stop! (start-server (list (unix-listener "s")) (list (make-host (list "localhost") (list (route "/" (files "."))))))) (display "moved\n")' > moved.sps
+          scheme --libdirs src --program moved.sps
