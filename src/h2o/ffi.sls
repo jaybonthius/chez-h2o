@@ -346,21 +346,23 @@
   ;; holds it for less than a millisecond, but any program that can read the
   ;; folder can hold it for ever, so the wait has an end.
   (define (with-folder-locked who path thunk)
-    (let ([folder (if (string=? (path-parent path) "") "." (path-parent path))])
+    (let ([folder (if (string=? (path-parent path) "") "." (path-parent path))]
+          [deadline (add-duration (current-time 'time-monotonic) (make-time 'time-duration 0 2))])
       (let-values ([(fd errno) (c-open folder (logor o-rdonly o-cloexec) 0)])
         (when (< fd 0) (errorf who "cannot open the folder ~a: ~a" folder (c-strerror errno)))
         (dynamic-wind
           void
           (lambda ()
-            (let retry ([tries 200])
+            (let retry ()
               (let-values ([(result errno) (c-flock fd (logor lock-ex lock-nb))])
                 (cond
                   [(= result 0) (void)]
-                  [(= errno eintr) (retry tries)]
+                  [(= errno eintr) (retry)]
                   [(not (= errno ewouldblock))
                    (errorf who "cannot lock the folder ~a: ~a" folder (c-strerror errno))]
-                  [(= tries 0) (errorf who "another program holds a lock on the folder ~a" folder)]
-                  [else (sleep (make-time 'time-duration 10000000 0)) (retry (- tries 1))])))
+                  [(time>? (current-time 'time-monotonic) deadline)
+                   (errorf who "another program holds a lock on the folder ~a" folder)]
+                  [else (sleep (make-time 'time-duration 10000000 0)) (retry)])))
             (thunk))
           (lambda () (c-close fd))))))
 
