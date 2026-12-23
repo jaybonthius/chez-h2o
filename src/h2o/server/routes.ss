@@ -1,5 +1,3 @@
-;; open makes the listening socket and returns its descriptor and a
-;; procedure to call when it closes.
 (define-record-type listener
   (nongenerative) (sealed #t)
   (fields open certificate key))

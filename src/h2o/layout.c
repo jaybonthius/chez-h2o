@@ -232,6 +232,8 @@ int main(int argc, char **argv)
     CONSTANT("o-rdonly", O_RDONLY);
     CONSTANT("o-cloexec", O_CLOEXEC);
     CONSTANT("lock-ex", LOCK_EX);
+    CONSTANT("lock-nb", LOCK_NB);
+    CONSTANT("ewouldblock", EWOULDBLOCK);
     CONSTANT("eintr", EINTR);
     CONSTANT("econnrefused", ECONNREFUSED);
     SIZE("stat-size", struct stat);

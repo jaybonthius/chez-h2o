@@ -111,9 +111,7 @@
   (define c-unlink (foreign-procedure __errno "unlink" (string) int))
   (define c-lstat (foreign-procedure __errno lstat-entry (string u8*) int))
   (define c-open (foreign-procedure (__varargs_after 2) __errno "open" (string int int) int))
-  ;; Another process may hold the lock, and a wait that is not collect-safe
-  ;; would hold up every collection.
-  (define c-flock (foreign-procedure __collect_safe __errno "flock" (int int) int))
+  (define c-flock (foreign-procedure __errno "flock" (int int) int))
   (define c-strerror (foreign-procedure "strerror" (int) string))
   (define c-inet-ntop (foreign-procedure "inet_ntop" (int u8* u8* unsigned-32) uptr))
 
@@ -332,8 +330,7 @@
       (bytevector-copy! bytes 0 sa sockaddr-un-path (bytevector-length bytes))
       sa))
 
-  ;; What is at a path itself, not at what a link there names: a pair of
-  ;; its device and inode, and whether it is a socket; or #f and #f.
+  ;; lstat, so that a link is never taken for the socket it names.
   (define (file-at path)
     (let ([st (make-bytevector stat-size)])
       (define (field offset size) (bytevector-uint-ref st offset (native-endianness) size))
@@ -345,8 +342,9 @@
 
   ;; Two servers starting at once could each take the other's fresh file for
   ;; a stale one, so each holds a lock on the folder from the look at the
-  ;; file until it listens. The lock goes with its descriptor and leaves no
-  ;; file behind.
+  ;; file until it listens. A folder's lock leaves no file behind. A server
+  ;; holds it for less than a millisecond, but any program that can read the
+  ;; folder can hold it for ever, so the wait has an end.
   (define (with-folder-locked who path thunk)
     (let ([folder (if (string=? (path-parent path) "") "." (path-parent path))])
       (let-values ([(fd errno) (c-open folder (logor o-rdonly o-cloexec) 0)])
@@ -354,12 +352,15 @@
         (dynamic-wind
           void
           (lambda ()
-            (let retry ()
-              (let-values ([(result errno) (c-flock fd lock-ex)])
-                (unless (= result 0)
-                  (if (= errno eintr)
-                      (retry)
-                      (errorf who "cannot lock the folder ~a: ~a" folder (c-strerror errno))))))
+            (let retry ([tries 200])
+              (let-values ([(result errno) (c-flock fd (logor lock-ex lock-nb))])
+                (cond
+                  [(= result 0) (void)]
+                  [(= errno eintr) (retry tries)]
+                  [(not (= errno ewouldblock))
+                   (errorf who "cannot lock the folder ~a: ~a" folder (c-strerror errno))]
+                  [(= tries 0) (errorf who "another program holds a lock on the folder ~a" folder)]
+                  [else (sleep (make-time 'time-duration 10000000 0)) (retry (- tries 1))])))
             (thunk))
           (lambda () (c-close fd))))))
 
@@ -381,8 +382,6 @@
 
   ;; A socket takes no connection until it listens, so its file has its mode
   ;; before anyone can connect; the process's umask is every thread's.
-  ;; Returns the descriptor and a procedure that removes the file, unless
-  ;; another has taken its place.
   (define (listen-unix-socket who path mode)
     (let ([sa (unix-address who path)])
       (with-folder-locked who path

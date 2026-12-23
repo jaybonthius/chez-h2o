@@ -92,6 +92,20 @@
         (holder)
         (server-stop! server)))))
 
+(test "a start says so when another program keeps the folder's lock"
+  (let* ([folder (path "kept")] [held (string-append folder "/held")])
+    (make-directories! folder)
+    (let ([holder (in-background
+                    (lambda ()
+                      (run "python3" "-c"
+                        (string-append "import fcntl, os, sys, time; fcntl.flock(os.open(sys.argv[1], os.O_RDONLY), fcntl.LOCK_EX); "
+                          "open(sys.argv[2], 'w').close(); time.sleep(4)")
+                        folder held)))])
+      (check (wait-until 5000 (lambda () (file-exists? held))))
+      (check-equal? (format "another program holds a lock on the folder ~a" folder)
+        (message (lambda () (start (string-append folder "/a.sock")))))
+      (holder))))
+
 (test "of servers starting at once on one stale file, one listens"
   (do ([round 0 (+ round 1)]) ((= round 5))
     (let ([file (path (format "race-~a.sock" round))])
