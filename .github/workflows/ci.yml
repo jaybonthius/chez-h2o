@@ -22,7 +22,11 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y cmake pkg-config libssl-dev zlib1g-dev libbrotli-dev libzstd-dev
+      # Homebrew has no new bottles for Intel Macs, so an upgrade there would
+      # build cmake, OpenSSL and curl from source, which takes over 40 minutes.
       - if: runner.os == 'macOS'
+        env:
+          HOMEBREW_NO_INSTALL_UPGRADE: 1
         run: |
           brew install cmake pkgconf openssl@3 brotli zstd curl
           echo "$(brew --prefix curl)/bin" >> "$GITHUB_PATH"
